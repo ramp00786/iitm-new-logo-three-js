@@ -40,14 +40,86 @@
             padding: 10px;
             border-radius: 5px;
         }
+        
+        #recording-controls {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            z-index: 1000;
+            display: flex;
+            gap: 10px;
+        }
+        
+        .record-btn {
+            padding: 10px 20px;
+            background: rgba(255, 255, 255, 0.2);
+            color: white;
+            border: 1px solid white;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background 0.3s;
+        }
+        
+        .record-btn:hover {
+            background: rgba(255, 255, 255, 0.3);
+        }
+        
+        .record-btn.recording {
+            background: rgba(255, 0, 0, 0.6);
+            animation: pulse 1s infinite;
+        }
+        
+        @keyframes pulse {
+            0% { opacity: 0.6; }
+            50% { opacity: 1; }
+            100% { opacity: 0.6; }
+        }
+        
+        #recording-status {
+            position: absolute;
+            top: 60px;
+            left: 20px;
+            color: #ff4444;
+            font-size: 14px;
+            z-index: 1000;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 8px;
+            border-radius: 5px;
+            display: none;
+        }
+        
+        #globe-2d {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 400px;
+            height: 400px;
+            opacity: 0;
+            z-index: 500;
+            transition: opacity 2s ease-in-out;
+        }
+        
+        .fade-out-3d {
+            opacity: 0 !important;
+            transition: opacity 2s ease-in-out;
+        }
     </style>
 </head>
 <body>
     <div id="globe-container">
         <div id="loading">Loading Globe...</div>
         <div id="info">
-            <div>3D Earth Globe</div>
-            <div id="status">Rotating to India...</div>
+            <!-- <div>3D Earth Globe</div> -->
+            <div id="status" style="display: none;"></div>
+        </div>
+        <div id="recording-status">🔴 Recording in progress...</div>
+        <img id="globe-2d" src="2d-globe.png" alt="2D Globe" />
+        <div id="recording-controls">
+            <button id="startRecord" class="record-btn" style="display: none;">Start Recording</button>
+            <button id="stopRecord" class="record-btn" style="display: none;">Stop Recording</button>
+            <button id="resetAnimation" class="record-btn" style="display: none;">Reset Animation</button>
         </div>
     </div>
 
@@ -60,10 +132,20 @@
         let isRotating = true;
         let targetRotationY = 0;
         let currentRotationY = 0;
-        let animationSpeed = -0.010;
+        let animationSpeed = -0.020;
         let zoomTarget = 10;
         let currentZoom = 8;
         let hasReachedIndia = false;
+        
+        // Recording variables
+        let mediaRecorder;
+        let recordedChunks = [];
+        let isRecording = false;
+        let animationFrameId;
+        
+        // Transition variables
+        let animationComplete = false;
+        let transitionStarted = false;
         
         // India's exact coordinates for centering
         const COORDINATES = {
@@ -77,6 +159,7 @@
         
         init();
         animate();
+        setupRecording();
         
         function init() {
             // Create scene
@@ -94,7 +177,11 @@
             
             
             // Create renderer
-            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer = new THREE.WebGLRenderer({ 
+                antialias: true, 
+                alpha: true,
+                preserveDrawingBuffer: true // Important for recording
+            });
             renderer.setSize(window.innerWidth, window.innerHeight);
             renderer.setClearColor(0x000000, 0);
             document.getElementById('globe-container').appendChild(renderer.domElement);
@@ -111,6 +198,10 @@
                 function(texture) {
                     console.log('Earth texture loaded successfully');
                     document.getElementById('loading').style.display = 'none';
+                    
+                    // Show recording controls
+                    // document.getElementById('startRecord').style.display = 'inline-block';
+                    // document.getElementById('resetAnimation').style.display = 'inline-block';
                 },
                 function(progress) {
                     console.log('Loading progress:', progress);
@@ -182,6 +273,10 @@
             globe.material.needsUpdate = true;
             
             document.getElementById('loading').style.display = 'none';
+            
+            // Show recording controls
+            document.getElementById('startRecord').style.display = 'inline-block';
+            document.getElementById('resetAnimation').style.display = 'inline-block';
         }
         
         function createClouds() {
@@ -233,7 +328,7 @@
         }
         
         function animate() {
-            requestAnimationFrame(animate);
+            animationFrameId = requestAnimationFrame(animate);
             
             if (isRotating && globe) {
                 // Smooth rotation towards India (right to left)
@@ -260,6 +355,14 @@
                 if (Math.abs(camera.position.z - zoomTarget) < 0.01) {
                     camera.position.z = zoomTarget;
                     document.getElementById('status').textContent = 'India Focused';
+                    
+                    if (!animationComplete) {
+                        animationComplete = true;
+                        // Start transition after a short delay
+                        setTimeout(() => {
+                            startTransitionTo2D();
+                        }, 2000);
+                    }
                 }
             }
             
@@ -271,6 +374,144 @@
         function zoomToIndia() {
             // Smooth zoom animation is handled in the animate function
             zoomTarget = 4;
+        }
+        
+        function resetAnimation() {
+            // Reset 3D animation state
+            isRotating = true;
+            hasReachedIndia = false;
+            currentRotationY = 0;
+            camera.position.z = 8;
+            globe.rotation.x = 0.2;
+            globe.rotation.y = 0;
+            targetRotationY = indiaRotationY;
+            zoomTarget = 10;
+            animationComplete = false;
+            transitionStarted = false;
+            
+            // Reset visual states
+            renderer.domElement.style.opacity = '1';
+            renderer.domElement.classList.remove('fade-out-3d');
+            document.getElementById('globe-2d').style.opacity = '0';
+            document.getElementById('status').textContent = 'Animation Reset';
+        }
+        
+        function startTransitionTo2D() {
+            if (transitionStarted) return;
+            transitionStarted = true;
+            
+            document.getElementById('status').textContent = 'Transitioning to 2D Globe...';
+            
+            // Calculate exact 2D globe size to match 3D globe
+            const canvas = renderer.domElement;
+            const rect = canvas.getBoundingClientRect();
+            const globe2D = document.getElementById('globe-2d');
+            
+            // Calculate the exact screen size of the 3D globe
+            // Globe radius is 2, camera distance is zoomTarget (4)
+            const globeRadius = 2;
+            const cameraDistance = camera.position.z; // Current zoom level
+            const fovRadians = (camera.fov * Math.PI) / 180;
+            
+            // Calculate how much screen space the globe occupies
+            const visibleHeight = 2 * cameraDistance * Math.tan(fovRadians / 2);
+            const globeScreenHeight = (globeRadius * 2 * rect.height) / visibleHeight;
+            
+            // Account for aspect ratio
+            const aspectRatio = rect.width / rect.height;
+            const globeScreenWidth = globeScreenHeight; // Globe is circular
+            
+            // Set exact matching size with slight scaling adjustment
+            const scaleFactor = 1.15; // Increase size by 15%
+            const exactSize = Math.round(globeScreenHeight * scaleFactor);
+            globe2D.style.width = exactSize + 'px';
+            globe2D.style.height = exactSize + 'px';
+            
+            console.log('3D Globe screen size:', exactSize, 'px');
+            console.log('Camera distance:', cameraDistance);
+            console.log('Globe radius:', globeRadius);
+            
+            // Start fade out 3D globe
+            renderer.domElement.classList.add('fade-out-3d');
+            
+            // Start fade in 2D globe after a slight delay
+            setTimeout(() => {
+                globe2D.style.opacity = '1';
+                document.getElementById('status').textContent = '2D Globe Display';
+            }, 500);
+        }
+        
+        // Recording setup
+        function setupRecording() {
+            const startBtn = document.getElementById('startRecord');
+            const stopBtn = document.getElementById('stopRecord');
+            const resetBtn = document.getElementById('resetAnimation');
+            
+            startBtn.addEventListener('click', startRecording);
+            stopBtn.addEventListener('click', stopRecording);
+            resetBtn.addEventListener('click', resetAnimation);
+        }
+        
+        async function startRecording() {
+            try {
+                const canvas = renderer.domElement;
+                const stream = canvas.captureStream(60); // 60 FPS
+                
+                recordedChunks = [];
+                mediaRecorder = new MediaRecorder(stream, {
+                    mimeType: 'video/webm;codecs=vp9'
+                });
+                
+                mediaRecorder.ondataavailable = function(event) {
+                    if (event.data.size > 0) {
+                        recordedChunks.push(event.data);
+                    }
+                };
+                
+                mediaRecorder.onstop = function() {
+                    const blob = new Blob(recordedChunks, {
+                        type: 'video/webm'
+                    });
+                    
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `globe-animation-${Date.now()}.webm`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                    
+                    document.getElementById('recording-status').style.display = 'none';
+                };
+                
+                mediaRecorder.start();
+                isRecording = true;
+                
+                document.getElementById('startRecord').style.display = 'none';
+                document.getElementById('stopRecord').style.display = 'inline-block';
+                document.getElementById('stopRecord').classList.add('recording');
+                document.getElementById('recording-status').style.display = 'block';
+                
+                console.log('Recording started');
+                
+            } catch (error) {
+                console.error('Error starting recording:', error);
+                alert('Recording not supported in this browser. Please use Chrome or Firefox.');
+            }
+        }
+        
+        function stopRecording() {
+            if (mediaRecorder && isRecording) {
+                mediaRecorder.stop();
+                isRecording = false;
+                
+                document.getElementById('startRecord').style.display = 'inline-block';
+                document.getElementById('stopRecord').style.display = 'none';
+                document.getElementById('stopRecord').classList.remove('recording');
+                
+                console.log('Recording stopped');
+            }
         }
         
         function onWindowResize() {
@@ -328,7 +569,7 @@
                     clouds.rotation.x = 0;
                     clouds.rotation.y = 0;
                 }
-                document.getElementById('status').textContent = 'Rotating to India... (Press R to reset)';
+                // document.getElementById('status').textContent = 'Rotating to India... (Press R to reset)';
             }
         });
         
@@ -343,7 +584,7 @@
             instruction.style.background = 'rgba(0, 0, 0, 0.5)';
             instruction.style.padding = '10px';
             instruction.style.borderRadius = '5px';
-            instruction.innerHTML = 'Press R to reset<br>Drag to rotate after India is centered';
+            // instruction.innerHTML = 'Press R to reset<br>Drag to rotate after India is centered';
             document.body.appendChild(instruction);
         }, 3000);
     </script>

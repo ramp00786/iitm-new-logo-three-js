@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Rotating Globe - Focus on India</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background: linear-gradient(to bottom, #000428, #004e92);
+            font-family: Arial, sans-serif;
+        }
+        
+        #globe-container {
+            width: 100vw;
+            height: 100vh;
+            position: relative;
+        }
+        
+        #loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 18px;
+            z-index: 1000;
+        }
+        
+        #info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            font-size: 16px;
+            z-index: 1000;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 10px;
+            border-radius: 5px;
+        }
+    </style>
+</head>
+<body>
+    <div id="globe-container">
+        <div id="loading">Loading Globe...</div>
+        <div id="info">
+            <!-- <div>3D Earth Globe</div> -->
+            <div id="status" style="display: none;"></div>
+        </div>
+    </div>
+
+    <!-- Three.js CDN -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <script>
+        // Global variables
+        let scene, camera, renderer, globe, clouds;
+        let isRotating = true;
+        let targetRotationY = 0;
+        let currentRotationY = 0;
+        let animationSpeed = -0.010;
+        let zoomTarget = 10;
+        let currentZoom = 8;
+        let hasReachedIndia = false;
+        
+        // India's exact coordinates for centering
+        const COORDINATES = {
+            india: [20.593694, 78.962889],
+            world: [20, -180]  // Start from opposite side of India for natural rotation
+        };
+        
+        // Calculate rotation needed to center India
+        const indiaLongitude = COORDINATES.india[1]; // 78.962889
+        const indiaRotationY = -(indiaLongitude * Math.PI / 180) - 1.3; // Add extra rotation
+        
+        init();
+        animate();
+        
+        function init() {
+            // Create scene
+            scene = new THREE.Scene();
+            
+            // Create camera
+            camera = new THREE.PerspectiveCamera(
+                75,
+                window.innerWidth / window.innerHeight,
+                0.1,
+                1000
+            );
+            camera.position.z = currentZoom;
+
+            
+            
+            // Create renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setClearColor(0x000000, 0);
+            document.getElementById('globe-container').appendChild(renderer.domElement);
+            
+            // Create Earth geometry
+            const geometry = new THREE.SphereGeometry(2, 64, 64);
+            
+            // Load Earth texture
+            const textureLoader = new THREE.TextureLoader();
+            
+            // Try to load the earth texture
+            const earthTexture = textureLoader.load(
+                'earth.jpg',
+                function(texture) {
+                    console.log('Earth texture loaded successfully');
+                    document.getElementById('loading').style.display = 'none';
+                },
+                function(progress) {
+                    console.log('Loading progress:', progress);
+                },
+                function(error) {
+                    console.error('Error loading earth texture:', error);
+                    // Fallback to a simple blue-green sphere
+                    createFallbackEarth();
+                }
+            );
+            
+            // Create Earth material
+            const earthMaterial = new THREE.MeshPhongMaterial({
+                map: earthTexture,
+                shininess: 0.1
+            });
+            
+            // Create Earth mesh
+            globe = new THREE.Mesh(geometry, earthMaterial);
+            globe.rotation.x = 0.2;
+            scene.add(globe);
+            
+            // Add lighting
+            addLighting();
+            
+            // Add stars background
+            addStars();
+            
+            // Handle window resize
+            window.addEventListener('resize', onWindowResize, false);
+            
+            // Start rotation towards India
+            targetRotationY = indiaRotationY;
+        }
+        
+        function createFallbackEarth() {
+            // Create a simple textured earth if main texture fails
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+            
+            // Create a simple earth-like texture
+            const gradient = ctx.createRadialGradient(256, 256, 0, 256, 256, 256);
+            gradient.addColorStop(0, '#4a90e2');
+            gradient.addColorStop(0.3, '#2e7d32');
+            gradient.addColorStop(0.6, '#8bc34a');
+            gradient.addColorStop(1, '#1565c0');
+            
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, 512, 512);
+            
+            // Add some continent-like shapes
+            ctx.fillStyle = '#2e7d32';
+            ctx.beginPath();
+            ctx.arc(150, 200, 80, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.beginPath();
+            ctx.arc(350, 180, 60, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.beginPath();
+            ctx.arc(250, 350, 70, 0, Math.PI * 2);
+            ctx.fill();
+            
+            const fallbackTexture = new THREE.CanvasTexture(canvas);
+            globe.material.map = fallbackTexture;
+            globe.material.needsUpdate = true;
+            
+            document.getElementById('loading').style.display = 'none';
+        }
+        
+        function createClouds() {
+            const cloudGeometry = new THREE.SphereGeometry(2.02, 32, 32);
+            const cloudMaterial = new THREE.MeshPhongMaterial({
+                transparent: true,
+                opacity: 0.3,
+                color: 0xffffff
+            });
+            
+            clouds = new THREE.Mesh(cloudGeometry, cloudMaterial);
+            scene.add(clouds);
+        }
+        
+        function addLighting() {
+            // Ambient light
+            const ambientLight = new THREE.AmbientLight(0x404040, 0.4);
+            scene.add(ambientLight);
+            
+            // Directional light (sun)
+            const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
+            directionalLight.position.set(5, 3, 5);
+            scene.add(directionalLight);
+            
+            // Point light for better illumination
+            const pointLight = new THREE.PointLight(0xffffff, 0.5);
+            pointLight.position.set(-5, -3, -5);
+            scene.add(pointLight);
+        }
+        
+        function addStars() {
+            const starsGeometry = new THREE.BufferGeometry();
+            const starsMaterial = new THREE.PointsMaterial({
+                color: 0xffffff,
+                size: 0.1
+            });
+            
+            const starsVertices = [];
+            for (let i = 0; i < 10000; i++) {
+                const x = (Math.random() - 0.5) * 2000;
+                const y = (Math.random() - 0.5) * 2000;
+                const z = (Math.random() - 0.5) * 2000;
+                starsVertices.push(x, y, z);
+            }
+            
+            starsGeometry.setAttribute('position', new THREE.Float32BufferAttribute(starsVertices, 3));
+            const stars = new THREE.Points(starsGeometry, starsMaterial);
+            scene.add(stars);
+        }
+        
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            if (isRotating && globe) {
+                // Smooth rotation towards India (right to left)
+                if (currentRotationY > targetRotationY) {
+                    currentRotationY += animationSpeed; // animationSpeed is negative, so this decreases
+                    globe.rotation.y = currentRotationY;
+                } else {
+                    // Reached India - stop rotation and zoom in
+                    isRotating = false;
+                    hasReachedIndia = true;
+                    currentRotationY = targetRotationY; // Lock to exact position
+                    globe.rotation.y = currentRotationY;
+                    document.getElementById('status').textContent = 'India Centered - Zooming In';
+                    
+                    // Start zoom animation
+                    zoomToIndia();
+                }
+            }
+            
+            // Handle zoom animation
+            if (hasReachedIndia && camera.position.z > zoomTarget) {
+                camera.position.z -= (camera.position.z - zoomTarget) * 0.02;
+                
+                if (Math.abs(camera.position.z - zoomTarget) < 0.01) {
+                    camera.position.z = zoomTarget;
+                    document.getElementById('status').textContent = 'India Focused';
+                }
+            }
+            
+
+            
+            renderer.render(scene, camera);
+        }
+        
+        function zoomToIndia() {
+            // Smooth zoom animation is handled in the animate function
+            zoomTarget = 4;
+        }
+        
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+        
+        // Optional: Add mouse controls for manual rotation after India is reached
+        let mouseDown = false;
+        let mouseX = 0;
+        let mouseY = 0;
+        
+        document.addEventListener('mousedown', function(event) {
+            if (hasReachedIndia) {
+                mouseDown = true;
+                mouseX = event.clientX;
+                mouseY = event.clientY;
+            }
+        });
+        
+        document.addEventListener('mouseup', function() {
+            mouseDown = false;
+        });
+        
+        document.addEventListener('mousemove', function(event) {
+            if (mouseDown && hasReachedIndia) {
+                const deltaX = event.clientX - mouseX;
+                const deltaY = event.clientY - mouseY;
+                
+                globe.rotation.y += deltaX * 0.01;
+                globe.rotation.x += deltaY * 0.01;
+                
+                if (clouds) {
+                    clouds.rotation.y = globe.rotation.y + 0.1;
+                    clouds.rotation.x = globe.rotation.x;
+                }
+                
+                mouseX = event.clientX;
+                mouseY = event.clientY;
+            }
+        });
+        
+        // Optional: Reset button
+        document.addEventListener('keydown', function(event) {
+            if (event.key === 'r' || event.key === 'R') {
+                // Reset to initial state
+                isRotating = true;
+                hasReachedIndia = false;
+                currentRotationY = 0;
+                camera.position.z = 8;
+                globe.rotation.x = 0;
+                globe.rotation.y = 0;
+                if (clouds) {
+                    clouds.rotation.x = 0;
+                    clouds.rotation.y = 0;
+                }
+                // document.getElementById('status').textContent = 'Rotating to India... (Press R to reset)';
+            }
+        });
+        
+        // Add instruction
+        setTimeout(() => {
+            const instruction = document.createElement('div');
+            instruction.style.position = 'absolute';
+            instruction.style.bottom = '20px';
+            instruction.style.left = '20px';
+            instruction.style.color = 'white';
+            instruction.style.fontSize = '14px';
+            instruction.style.background = 'rgba(0, 0, 0, 0.5)';
+            instruction.style.padding = '10px';
+            instruction.style.borderRadius = '5px';
+            // instruction.innerHTML = 'Press R to reset<br>Drag to rotate after India is centered';
+            document.body.appendChild(instruction);
+        }, 3000);
+    </script>
+</body>
+</html>
